@@ -695,5 +695,32 @@ def run_server() -> None:
         server.server_close()
 
 
+def run_stdio() -> None:
+    """MCP stdio transport (JSON-RPC 2.0 newline-delimited over stdin/stdout) for Glama mcp-proxy & local clients."""
+    import sys
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+            sys.stdout.write(json.dumps(err) + "\n")
+            sys.stdout.flush()
+            continue
+
+        resp = handle_jsonrpc(payload)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+
+
 if __name__ == "__main__":
-    run_server()
+    import sys
+
+    if "--stdio" in sys.argv:
+        run_stdio()
+    else:
+        run_server()
