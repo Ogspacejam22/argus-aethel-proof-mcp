@@ -791,6 +791,13 @@ class MCPHandler(BaseHTTPRequestHandler):
                         "tip pools, beverage price drift) and adversarial Python/MCP security & EV proof audits."
                     ),
                     "url": f"{base}/mcp",
+                    "supportedInterfaces": [
+                        {
+                            "url": f"{base}/mcp",
+                            "protocolBinding": "HTTP+JSON",
+                            "protocolVersion": "1.0",
+                        }
+                    ],
                     "version": SERVER_INFO["version"],
                     "provider": {
                         "organization": "Ogspacejam22 — Argus Proof Desk & Aethel Audit Desk",
