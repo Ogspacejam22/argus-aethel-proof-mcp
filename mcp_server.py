@@ -400,10 +400,55 @@ class MCPHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
         self.end_headers()
 
+    def _send_text(self, status: int, text: str) -> None:
+        body = text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
         if self.path == "/health":
             jc = JuliaVerifierClient()
             self._send_json(200, {"status": "ok", "server": SERVER_INFO, "julia_daemon_online": jc.is_running()})
+            return
+        if self.path == "/robots.txt":
+            self._send_text(200, "User-agent: *\nAllow: /\n")
+            return
+        if self.path == "/llms.txt":
+            self._send_text(
+                200,
+                "# Argus & Aethel Proof MCP\n"
+                "> Exact-math CSV/payout verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk).\n\n"
+                "MCP Streamable HTTP endpoint: POST /mcp\n"
+                "Tools: audit_csv_sample, tie_out_payouts_sample, audit_code_sample, get_audit_services\n"
+                "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
+            )
+            return
+        if self.path == "/.well-known/mcp/server-card.json":
+            self._send_json(
+                200,
+                {
+                    "serverInfo": SERVER_INFO,
+                    "transport": {"type": "streamable-http", "endpoint": "/mcp"},
+                    "authentication": {"required": False},
+                    "tools": [{"name": t["name"], "description": t["description"]} for t in TOOLS],
+                },
+            )
+            return
+        if self.path == "/.well-known/agent-card.json":
+            self._send_json(
+                200,
+                {
+                    "name": "Argus & Aethel Proof Desk",
+                    "description": "Exact-math CSV/payout tie-outs and adversarial Python/MCP security audits.",
+                    "version": SERVER_INFO["version"],
+                    "capabilities": {"mcp": "/mcp", "streaming": False},
+                    "skills": [t["name"] for t in TOOLS],
+                },
+            )
             return
         self._send_json(
             200,
