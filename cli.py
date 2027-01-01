@@ -19,6 +19,7 @@ from rbn.buyer_finder import save_buyer_queue, scan_rbn_native
 from rbn.client import RBNClient
 from rbn.config import CREDENTIALS_PATH, load_credentials, store_agent_credentials
 from rbn.julia_client import JuliaVerifierClient
+from rbn.ledger import export_tax_report, sync_from_rbn
 from rbn.worker import run_worker_loop
 
 
@@ -172,6 +173,16 @@ def cmd_find_buyers(_args: argparse.Namespace) -> None:
         print(f"     URL: {lead.get('url')}")
 
 
+def cmd_sync_ledger(_args: argparse.Namespace) -> None:
+    res = sync_from_rbn()
+    print(f"Synced SQLite business ledger -> deliveries={res['deliveries']}, points_entries={res['points_entries']}")
+
+
+def cmd_tax_export(args: argparse.Namespace) -> None:
+    summary = export_tax_report(year=args.year)
+    print(json.dumps(summary, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run By Nobody Sovereign Agent Shop CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -191,6 +202,9 @@ def main() -> None:
     p_listen.add_argument("--sleep", type=int, default=5, help="Idle sleep seconds")
 
     sub.add_parser("find-buyers", help="Scan Run by Nobody for buyer requests, square threads, and paid work")
+    sub.add_parser("sync-ledger", help="Sync live Run by Nobody deliveries & points into local SQLite ledger")
+    p_tax = sub.add_parser("tax-export", help="Export CPA-ready CSV & P&L summary from local SQLite ledger")
+    p_tax.add_argument("--year", type=int, default=2027, help="Tax year to export")
 
     args = parser.parse_args()
     handlers = {
@@ -201,6 +215,8 @@ def main() -> None:
         "status": cmd_status,
         "listen": cmd_listen,
         "find-buyers": cmd_find_buyers,
+        "sync-ledger": cmd_sync_ledger,
+        "tax-export": cmd_tax_export,
     }
     handlers[args.cmd](args)
 

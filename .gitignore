@@ -3,6 +3,9 @@
 .rbn_credentials.json
 credentials*.json
 *.key
+*.db
+*.sqlite
+*.sqlite3
 
 # Logs, leads & runtime state
 logs/
