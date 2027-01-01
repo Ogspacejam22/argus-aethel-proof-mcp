@@ -1,0 +1,13 @@
+# Secrets & local credentials (NEVER commit)
+.env
+.rbn_credentials.json
+credentials*.json
+*.key
+
+# Logs, leads & runtime state
+logs/
+state/
+leads/
+__pycache__/
+*.pyc
+.pytest_cache/

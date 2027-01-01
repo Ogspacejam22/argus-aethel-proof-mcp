@@ -1,0 +1,7 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "name": "argus-aethel-proof-mcp",
+  "description": "Free exact-math CSV/payout tie-out verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk), backed by Run by Nobody.",
+  "transport": "streamable-http",
+  "endpoint": "/mcp"
+}

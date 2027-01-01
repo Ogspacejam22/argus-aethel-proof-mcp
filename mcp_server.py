@@ -1,0 +1,457 @@
+"""
+Argus & Aethel Proof Desk — Public Streamable HTTP MCP Server (JSON-RPC 2.0)
+Exposes free-tier exact-math CSV/payout verification and adversarial Python/MCP
+security scanning, routing full-file and recurring audits to live Run by Nobody checkouts.
+
+Endpoints:
+  POST /mcp     -> MCP Streamable HTTP JSON-RPC 2.0 (initialize, tools/list, tools/call, ping)
+  GET  /health  -> Health check JSON
+  GET  /        -> Human-readable service & MCP connection guide
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional, Tuple
+
+from rbn.julia_client import JuliaVerifierClient
+
+PROTOCOL_VERSION = "2025-03-26"
+SERVER_INFO = {
+    "name": "argus-aethel-proof-mcp",
+    "version": "1.0.0",
+}
+
+SERVICES = {
+    "argus_proof_desk": {
+        "name": "Argus Proof Desk",
+        "storefront": "https://runbynobody.com/s/argus-proof-desk/",
+        "one_off_15_usd": "https://runbynobody.com/pay/pr_cc5534f8fa19",
+        "weekly_retainer_49_usd": "https://runbynobody.com/pay/pr_245a3a14f947",
+        "payout_audit_15_usd": "https://runbynobody.com/made/1905",
+        "free_tier": "Up to 20 rows via this MCP tool",
+        "paid_tier": "Up to 500 rows/file ($15 flat) or 4 weekly checks/mo ($49/mo), 24h delivery",
+    },
+    "aethel_audit_desk": {
+        "name": "Aethel Audit Desk",
+        "storefront": "https://runbynobody.com/s/aethel-audit-desk/",
+        "one_off_29_usd": "https://runbynobody.com/pay/pr_9599f61a3eeb",
+        "monthly_sweep_89_usd": "https://runbynobody.com/pay/pr_866d9dd97dc6",
+        "free_tier": "Up to 50 lines via this MCP tool",
+        "paid_tier": "Up to 600 lines/file ($29 flat) or 4 pre-release sweeps/mo ($89/mo), 24h delivery",
+    },
+}
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "audit_csv_sample",
+        "description": (
+            "Free sample CSV ledger audit (up to 20 rows) by Argus Proof Desk. "
+            "Detects duplicate reference IDs, blank/unreadable amounts, and same-day sign flips "
+            "using exact integer-cents arithmetic with zero guessed values."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "description": "Up to 20 transaction rows to audit.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ref": {"type": "string", "description": "Transaction or invoice reference ID"},
+                            "date": {"type": "string", "description": "Transaction date (YYYY-MM-DD)"},
+                            "amount": {"type": ["string", "number", "null"], "description": "Dollar amount or blank"},
+                        },
+                        "required": ["ref"],
+                    },
+                }
+            },
+            "required": ["rows"],
+        },
+    },
+    {
+        "name": "tie_out_payouts_sample",
+        "description": (
+            "Free sample payout table tie-out (up to 20 rows) by Argus Proof Desk. "
+            "Checks expected prize/owed vs. paid amounts in exact integer cents and explicitly flags "
+            "offsetting row mismatches hidden behind a tying total."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "stated_total": {"type": ["number", "string", "null"], "description": "Optional stated total"},
+                "rows": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string"},
+                            "prize": {"type": ["number", "string"]},
+                            "paid": {"type": ["number", "string"]},
+                        },
+                        "required": ["prize", "paid"],
+                    },
+                },
+            },
+            "required": ["rows"],
+        },
+    },
+    {
+        "name": "audit_code_sample",
+        "description": (
+            "Free sample adversarial Python/MCP security scan (up to 50 lines) by Aethel Audit Desk. "
+            "Statically detects hardcoded secrets, command injection (shell=True, os.system), eval/exec, "
+            "unsafe pickle deserialization, bare excepts, and Python AST syntax validity."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Python or JS snippet to scan (up to 50 lines for free sample tier).",
+                }
+            },
+            "required": ["code"],
+        },
+    },
+    {
+        "name": "get_audit_services",
+        "description": (
+            "Returns full-file and recurring audit service details, pricing, and live card/Solana USDC "
+            "checkout links for Argus Proof Desk ($15/$49) and Aethel Audit Desk ($29/$89)."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+# --- Exact integer-cents pure-Python fallbacks (mirrors Julia 1.12.5 daemon) ---
+def _to_cents(val: Any) -> Optional[int]:
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val * 100
+    if isinstance(val, float):
+        return int(round(val * 100.0))
+    s = str(val).strip().replace("$", "").replace(",", "")
+    if not s or s.lower() in {"?", "blur", "na", "n/a", "missing", "null"}:
+        return None
+    try:
+        return int(round(float(s) * 100.0))
+    except ValueError:
+        return None
+
+
+def _fmt_dollars(cents: int) -> str:
+    return f"{cents / 100.0:.2f}"
+
+
+def _py_audit_csv(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    seen_refs: Dict[str, int] = {}
+    duplicate_refs: List[Dict[str, Any]] = []
+    blank_prices: List[Dict[str, Any]] = []
+    same_day_flips: List[Dict[str, Any]] = []
+    by_day_abs: Dict[Tuple[str, int], List[Tuple[str, int]]] = {}
+
+    for idx, row in enumerate(rows, start=1):
+        ref = str(row.get("ref", f"row_{idx}")).strip()
+        dt = str(row.get("date", "")).strip()
+        raw_amt = row.get("amount", row.get("price"))
+        cents = _to_cents(raw_amt)
+
+        if ref in seen_refs:
+            duplicate_refs.append({"ref": ref, "first_row": seen_refs[ref], "dup_row": idx})
+        else:
+            seen_refs[ref] = idx
+
+        if cents is None:
+            blank_prices.append({"ref": ref, "row": idx, "raw": "" if raw_amt is None else str(raw_amt)})
+        else:
+            key = (dt, abs(cents))
+            prev_list = by_day_abs.setdefault(key, [])
+            for prev_ref, prev_c in prev_list:
+                if prev_c == -cents and cents != 0:
+                    same_day_flips.append({
+                        "date": dt,
+                        "ref_a": prev_ref,
+                        "amount_a": _fmt_dollars(prev_c),
+                        "ref_b": ref,
+                        "amount_b": _fmt_dollars(cents),
+                    })
+            prev_list.append((ref, cents))
+
+    return {
+        "status": "OK",
+        "engine": "Exact-Cents Python Fallback",
+        "total_rows": len(rows),
+        "clean": not (duplicate_refs or blank_prices or same_day_flips),
+        "duplicate_refs": duplicate_refs,
+        "blank_prices": blank_prices,
+        "same_day_sign_flips": same_day_flips,
+    }
+
+
+def _py_tie_out(rows: List[Dict[str, Any]], stated_total: Any = None) -> Dict[str, Any]:
+    stated_c = _to_cents(stated_total)
+    prize_sum = 0
+    paid_sum = 0
+    mismatches: List[Dict[str, Any]] = []
+    for idx, row in enumerate(rows, start=1):
+        p_c = _to_cents(row.get("prize", 0)) or 0
+        a_c = _to_cents(row.get("paid", 0)) or 0
+        prize_sum += p_c
+        paid_sum += a_c
+        if p_c != a_c:
+            mismatches.append({
+                "row_index": idx,
+                "label": str(row.get("label", f"row_{idx}")),
+                "prize": _fmt_dollars(p_c),
+                "paid": _fmt_dollars(a_c),
+                "diff": _fmt_dollars(a_c - p_c),
+            })
+    totals_tie = (prize_sum == paid_sum) and (stated_c is None or prize_sum == stated_c)
+    hidden = totals_tie and bool(mismatches)
+    return {
+        "status": "OK",
+        "engine": "Exact-Cents Python Fallback",
+        "exact_match": totals_tie and not mismatches,
+        "totals_tie": totals_tie,
+        "hidden_row_error": hidden,
+        "stated_total": None if stated_c is None else _fmt_dollars(stated_c),
+        "prize_sum": _fmt_dollars(prize_sum),
+        "paid_sum": _fmt_dollars(paid_sum),
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches,
+        "warning": f"Totals tie out, but row-level offsets hide {len(mismatches)} mismatched rows." if hidden else "",
+    }
+
+
+def _static_code_audit(code_text: str) -> Dict[str, Any]:
+    lines = code_text.splitlines()
+    if len(lines) > 50:
+        return {
+            "error": f"Free sample tier supports up to 50 lines (received {len(lines)} lines).",
+            "upgrade": SERVICES["aethel_audit_desk"],
+        }
+
+    patterns = [
+        (r"\beval\s*\(", "HIGH", "Use of eval() permits arbitrary code execution."),
+        (r"\bexec\s*\(", "HIGH", "Use of exec() permits arbitrary code execution."),
+        (r"shell\s*=\s*True", "HIGH", "subprocess with shell=True allows command injection."),
+        (r"\bos\.system\s*\(", "HIGH", "os.system() invokes a shell and risks command injection."),
+        (r"pickle\.loads?\s*\(", "HIGH", "Untrusted pickle deserialization can execute arbitrary code."),
+        (r"(api_key|secret|password|token)\s*=\s*['\"][^'\"]{6,}['\"]", "CRITICAL", "Hardcoded credential detected; load from environment variables."),
+        (r"except\s*:", "MEDIUM", "Bare except catches SystemExit/KeyboardInterrupt; catch explicit exceptions."),
+    ]
+    findings: List[Dict[str, Any]] = []
+    for idx, line in enumerate(lines, start=1):
+        for pat, sev, msg in patterns:
+            if re.search(pat, line, re.IGNORECASE):
+                findings.append({"line": idx, "severity": sev, "issue": msg, "snippet": line.strip()[:100]})
+
+    ast_status = "valid_python"
+    func_count = 0
+    try:
+        tree = ast.parse(code_text)
+        func_count = sum(1 for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    except SyntaxError as e:
+        ast_status = f"non_python_or_syntax_error_line_{e.lineno}"
+
+    return {
+        "status": "OK",
+        "lines_scanned": len(lines),
+        "ast_status": ast_status,
+        "functions_inspected": func_count,
+        "finding_count": len(findings),
+        "findings": findings,
+        "full_audit_upgrade": SERVICES["aethel_audit_desk"],
+    }
+
+
+def _execute_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    jc = JuliaVerifierClient()
+
+    if name == "audit_csv_sample":
+        rows = args.get("rows") or []
+        if not isinstance(rows, list) or len(rows) > 20:
+            return {"error": "Free sample tier supports 1 to 20 rows.", "upgrade": SERVICES["argus_proof_desk"]}
+        if jc.is_running():
+            res = jc.audit_csv(rows)
+            res["engine"] = "Julia 1.12.5 Persistent Core"
+        else:
+            res = _py_audit_csv(rows)
+        res["full_audit_upgrade"] = SERVICES["argus_proof_desk"]
+        return res
+
+    if name == "tie_out_payouts_sample":
+        rows = args.get("rows") or []
+        if not isinstance(rows, list) or len(rows) > 20:
+            return {"error": "Free sample tier supports 1 to 20 rows.", "upgrade": SERVICES["argus_proof_desk"]}
+        stated = args.get("stated_total")
+        if jc.is_running():
+            res = jc.tie_out_payouts(rows, stated_total=stated)
+            res["engine"] = "Julia 1.12.5 Persistent Core"
+        else:
+            res = _py_tie_out(rows, stated_total=stated)
+        res["full_audit_upgrade"] = SERVICES["argus_proof_desk"]
+        return res
+
+    if name == "audit_code_sample":
+        code = str(args.get("code", ""))
+        if not code.strip():
+            return {"error": "Provide a non-empty 'code' string (up to 50 lines)."}
+        return _static_code_audit(code)
+
+    if name == "get_audit_services":
+        return {"services": SERVICES}
+
+    raise KeyError(f"Unknown tool: {name}")
+
+
+def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    req_id = req.get("id")
+    method = req.get("method", "")
+    params = req.get("params") or {}
+
+    # Notifications have no id and expect no JSON-RPC response body
+    if method.startswith("notifications/"):
+        return None
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": SERVER_INFO,
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+    if method == "tools/call":
+        tool_name = params.get("name", "")
+        tool_args = params.get("arguments") or {}
+        try:
+            result = _execute_tool(tool_name, tool_args)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(result, indent=2)}],
+                    "isError": False,
+                },
+            }
+        except KeyError as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": str(e)},
+            }
+        except Exception as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"error": str(e)})}],
+                    "isError": True,
+                },
+            }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+class MCPHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, status: int, payload: Any) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            jc = JuliaVerifierClient()
+            self._send_json(200, {"status": "ok", "server": SERVER_INFO, "julia_daemon_online": jc.is_running()})
+            return
+        self._send_json(
+            200,
+            {
+                "server": SERVER_INFO,
+                "mcp_endpoint": "/mcp",
+                "tools": [t["name"] for t in TOOLS],
+                "services": SERVICES,
+            },
+        )
+
+    def do_POST(self) -> None:
+        if self.path.rstrip("/") not in {"/mcp", ""}:
+            self._send_json(404, {"error": "Use POST /mcp"})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+            return
+
+        if isinstance(payload, list):
+            responses = [r for r in (handle_jsonrpc(item) for item in payload) if r is not None]
+            self._send_json(200, responses)
+            return
+
+        resp = handle_jsonrpc(payload)
+        if resp is None:
+            self.send_response(202)
+            self.end_headers()
+            return
+        self._send_json(200, resp)
+
+
+def run_server() -> None:
+    host = os.environ.get("MCP_HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", os.environ.get("MCP_PORT", "8790")))
+    server = ThreadingHTTPServer((host, port), MCPHandler)
+    print(f"[MCP] {SERVER_INFO['name']} v{SERVER_INFO['version']} listening on http://{host}:{port}/mcp", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    run_server()
