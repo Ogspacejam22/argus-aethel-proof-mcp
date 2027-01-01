@@ -3,6 +3,8 @@
 using Sockets
 using JSON3
 using Printf
+using Random
+using Statistics
 
 const PORT = parse(Int, get(ENV, "RBN_JULIA_PORT", "9824"))
 
@@ -338,6 +340,69 @@ function handle_audit_price_drift(req)
     )
 end
 
+function handle_ev_proof_sheet(req)
+    outcomes = jget(req, :outcomes, [])
+    cost = Float64(jget(req, :cost, 0.0))
+    seed = Int(jget(req, :seed, 42))
+    sims = clamp(Int(jget(req, :sims, 5000)), 100, 10000)
+
+    probs = Float64[]
+    vals = Float64[]
+    for o in outcomes
+        push!(probs, Float64(jget(o, :prob, 0.0)))
+        push!(vals, Float64(jget(o, :value, 0.0)))
+    end
+
+    prob_sum = sum(probs)
+    prob_ok = abs(prob_sum - 1.0) <= 1e-6
+    norm_probs = prob_sum > 0 ? probs ./ prob_sum : probs
+
+    gross_ev = sum(norm_probs .* vals)
+    net_ev = gross_ev - cost
+    edge_pct = cost > 0 ? (net_ev / cost) * 100.0 : 0.0
+    var_val = sum(norm_probs .* ((vals .- gross_ev) .^ 2))
+    std_val = sqrt(max(var_val, 0.0))
+
+    # Reproducible seeded Monte Carlo
+    rng = MersenneTwister(seed)
+    cdf = cumsum(norm_probs)
+    draws = Vector{Float64}(undef, sims)
+    losses = 0
+    for i in 1:sims
+        u = rand(rng)
+        idx = searchsortedfirst(cdf, u)
+        idx = clamp(idx, 1, length(vals))
+        net = vals[idx] - cost
+        draws[i] = net
+        if net < 0
+            losses += 1
+        end
+    end
+    sort!(draws)
+    p05 = draws[max(1, Int(floor(0.05 * sims)))]
+    p50 = draws[max(1, Int(floor(0.50 * sims)))]
+    p95 = draws[max(1, Int(floor(0.95 * sims)))]
+
+    return Dict(
+        "status" => "OK",
+        "seed" => seed,
+        "sims" => sims,
+        "prob_sum" => round(prob_sum, digits=6),
+        "prob_sum_valid" => prob_ok,
+        "cost" => round(cost, digits=4),
+        "analytical_gross_ev" => round(gross_ev, digits=4),
+        "analytical_net_ev" => round(net_ev, digits=4),
+        "edge_pct" => round(edge_pct, digits=3),
+        "std_dev" => round(std_val, digits=4),
+        "mc_mean_net" => round(mean(draws), digits=4),
+        "mc_p05_net" => round(p05, digits=4),
+        "mc_p50_net" => round(p50, digits=4),
+        "mc_p95_net" => round(p95, digits=4),
+        "mc_loss_rate_pct" => round((losses / sims) * 100.0, digits=2),
+        "disclaimer" => "Analytical simulation only. No wagering facilitation, no real-money game operation, no financial/legal advice.",
+    )
+end
+
 function dispatch(req)
     action = string(get(req, :action, ""))
     if action == "ping"
@@ -354,6 +419,8 @@ function dispatch(req)
         return handle_verify_tip_pool(req)
     elseif action == "audit_price_drift"
         return handle_audit_price_drift(req)
+    elseif action == "ev_proof_sheet"
+        return handle_ev_proof_sheet(req)
     else
         return Dict("status" => "ERROR", "message" => "Unknown action: $(action)")
     end

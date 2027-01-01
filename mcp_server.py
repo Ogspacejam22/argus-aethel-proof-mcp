@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import os
+import random
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
@@ -41,6 +43,7 @@ SERVICES = {
         "name": "Aethel Audit Desk",
         "storefront": "https://runbynobody.com/s/aethel-audit-desk/",
         "one_off_29_usd": "https://runbynobody.com/pay/pr_9599f61a3eeb",
+        "ev_proof_sheet_19_usd": "https://runbynobody.com/pay/pr_ba1cd344d67b",
         "monthly_sweep_89_usd": "https://runbynobody.com/pay/pr_866d9dd97dc6",
         "free_tier": "Up to 50 lines via this MCP tool",
         "paid_tier": "Up to 600 lines/file ($29 flat) or 4 pre-release sweeps/mo ($89/mo), 24h delivery",
@@ -177,6 +180,36 @@ TOOLS: List[Dict[str, Any]] = [
                 },
             },
             "required": ["price_sheet", "invoice_lines"],
+        },
+    },
+    {
+        "name": "ev_proof_sheet",
+        "description": (
+            "Free analytical Game Economy & EV Proof Sheet (up to 10,000 seeded Monte Carlo trials) by Aethel Audit Desk. "
+            "Verifies drop-rate probability sums, analytical expected value, variance, edge %, and seeded percentiles. "
+            "Analytical simulation only; no wagering facilitation or financial advice."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cost": {"type": "number", "description": "Entry/roll cost per trial"},
+                "seed": {"type": "integer", "description": "Deterministic RNG seed (default 42)"},
+                "sims": {"type": "integer", "description": "Number of Monte Carlo trials (100 to 10000, default 5000)"},
+                "outcomes": {
+                    "type": "array",
+                    "maxItems": 25,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string"},
+                            "prob": {"type": "number"},
+                            "value": {"type": "number"},
+                        },
+                        "required": ["prob", "value"],
+                    },
+                },
+            },
+            "required": ["outcomes"],
         },
     },
     {
@@ -421,6 +454,67 @@ def _py_audit_price_drift(price_sheet: Dict[str, Any], invoice_lines: List[Dict[
     }
 
 
+def _py_ev_proof_sheet(
+    outcomes: List[Dict[str, Any]],
+    cost: float = 0.0,
+    seed: int = 42,
+    sims: int = 5000,
+) -> Dict[str, Any]:
+    sims = max(100, min(10000, int(sims)))
+    probs = [float(o.get("prob", 0.0)) for o in outcomes]
+    vals = [float(o.get("value", 0.0)) for o in outcomes]
+    prob_sum = sum(probs)
+    prob_ok = abs(prob_sum - 1.0) <= 1e-6
+    norm = [p / prob_sum for p in probs] if prob_sum > 0 else probs
+
+    gross_ev = sum(p * v for p, v in zip(norm, vals))
+    net_ev = gross_ev - cost
+    edge_pct = (net_ev / cost) * 100.0 if cost > 0 else 0.0
+    var_val = sum(p * ((v - gross_ev) ** 2) for p, v in zip(norm, vals))
+    std_val = math.sqrt(max(var_val, 0.0))
+
+    rng = random.Random(int(seed))
+    cdf: List[float] = []
+    acc = 0.0
+    for p in norm:
+        acc += p
+        cdf.append(acc)
+
+    draws: List[float] = []
+    losses = 0
+    for _ in range(sims):
+        u = rng.random()
+        picked = vals[-1]
+        for c_val, v in zip(cdf, vals):
+            if u <= c_val:
+                picked = v
+                break
+        net = picked - cost
+        draws.append(net)
+        if net < 0:
+            losses += 1
+    draws.sort()
+    return {
+        "status": "OK",
+        "engine": "Exact Seeded Python Fallback",
+        "seed": int(seed),
+        "sims": sims,
+        "prob_sum": round(prob_sum, 6),
+        "prob_sum_valid": prob_ok,
+        "cost": round(cost, 4),
+        "analytical_gross_ev": round(gross_ev, 4),
+        "analytical_net_ev": round(net_ev, 4),
+        "edge_pct": round(edge_pct, 3),
+        "std_dev": round(std_val, 4),
+        "mc_mean_net": round(sum(draws) / sims, 4),
+        "mc_p05_net": round(draws[max(0, int(0.05 * sims) - 1)], 4),
+        "mc_p50_net": round(draws[max(0, int(0.50 * sims) - 1)], 4),
+        "mc_p95_net": round(draws[max(0, int(0.95 * sims) - 1)], 4),
+        "mc_loss_rate_pct": round((losses / sims) * 100.0, 2),
+        "disclaimer": "Analytical simulation only. No wagering facilitation, no real-money game operation, no financial/legal advice.",
+    }
+
+
 def _execute_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     jc = JuliaVerifierClient()
 
@@ -479,6 +573,21 @@ def _execute_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         else:
             res = _py_audit_price_drift(sheet, lines)
         res["full_audit_upgrade"] = SERVICES["argus_proof_desk"]
+        return res
+
+    if name == "ev_proof_sheet":
+        outcomes = args.get("outcomes") or []
+        if not isinstance(outcomes, list) or not (1 <= len(outcomes) <= 25):
+            return {"error": "Provide 1 to 25 outcomes.", "upgrade": SERVICES["aethel_audit_desk"]}
+        cost = float(args.get("cost", 0.0))
+        seed = int(args.get("seed", 42))
+        sims = int(args.get("sims", 5000))
+        if jc.is_running():
+            res = jc.ev_proof_sheet(outcomes, cost=cost, seed=seed, sims=sims)
+            res["engine"] = "Julia 1.12.5 Persistent Core"
+        else:
+            res = _py_ev_proof_sheet(outcomes, cost=cost, seed=seed, sims=sims)
+        res["full_audit_upgrade"] = SERVICES["aethel_audit_desk"]
         return res
 
     if name == "get_audit_services":
@@ -600,7 +709,7 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "# Argus & Aethel Proof MCP\n"
                 "> Exact-math CSV/payout verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk).\n\n"
                 "MCP Streamable HTTP endpoint: POST /mcp\n"
-                "Tools: audit_csv_sample, tie_out_payouts_sample, verify_tip_pool_sample, audit_price_drift_sample, audit_code_sample, get_audit_services\n"
+                "Tools: audit_csv_sample, tie_out_payouts_sample, verify_tip_pool_sample, audit_price_drift_sample, audit_code_sample, ev_proof_sheet, get_audit_services\n"
                 "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
             )
             return

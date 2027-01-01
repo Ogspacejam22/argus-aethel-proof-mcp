@@ -135,3 +135,14 @@ class JuliaVerifierClient:
         return self.call(
             {"action": "audit_price_drift", "price_sheet": price_sheet, "invoice_lines": invoice_lines}
         )
+
+    def ev_proof_sheet(
+        self,
+        outcomes: List[Dict[str, Any]],
+        cost: float = 0.0,
+        seed: int = 42,
+        sims: int = 5000,
+    ) -> Dict[str, Any]:
+        return self.call(
+            {"action": "ev_proof_sheet", "outcomes": outcomes, "cost": cost, "seed": seed, "sims": sims}
+        )

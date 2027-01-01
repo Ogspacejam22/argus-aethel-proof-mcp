@@ -10,6 +10,7 @@
     "verify_tip_pool_sample",
     "audit_price_drift_sample",
     "audit_code_sample",
+    "ev_proof_sheet",
     "get_audit_services"
   ]
 }
