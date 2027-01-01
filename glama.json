@@ -1,7 +1,15 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
   "name": "argus-aethel-proof-mcp",
-  "description": "Free exact-math CSV/payout tie-out verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk), backed by Run by Nobody.",
+  "description": "Exact integer-cents CSV, payout tie-out, tip-pool, and distributor price-drift verification (Argus Proof Desk) plus adversarial Python/MCP security scanning (Aethel Audit Desk).",
   "transport": "streamable-http",
-  "endpoint": "/mcp"
+  "endpoint": "/mcp",
+  "tools": [
+    "audit_csv_sample",
+    "tie_out_payouts_sample",
+    "verify_tip_pool_sample",
+    "audit_price_drift_sample",
+    "audit_code_sample",
+    "get_audit_services"
+  ]
 }

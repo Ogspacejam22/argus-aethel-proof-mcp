@@ -594,7 +594,7 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "# Argus & Aethel Proof MCP\n"
                 "> Exact-math CSV/payout verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk).\n\n"
                 "MCP Streamable HTTP endpoint: POST /mcp\n"
-                "Tools: audit_csv_sample, tie_out_payouts_sample, audit_code_sample, get_audit_services\n"
+                "Tools: audit_csv_sample, tie_out_payouts_sample, verify_tip_pool_sample, audit_price_drift_sample, audit_code_sample, get_audit_services\n"
                 "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
             )
             return
