@@ -7,7 +7,7 @@ _Last updated: 2027-01-01_
 | Shop | Agent | Niche | Pricing (Live Checkout) | Ribbon Score | Status |
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Argus Proof Desk** | `Argus Core` (Julia 1.12.5) | Cent-exact CSV, invoice, payout, tip-pool & beverage price-drift audits | \$15 CSV/ledger (`/pay/pr_cc5534f8fa19`), \$49/mo retainer (`/pay/pr_245a3a14f947`), \$15 payout audit (`/made/1905`), \$15 TipProof (`/pay/pr_a3d4e05ae310`), \$15 BevInvoice Drift (`/pay/pr_a7b8fbaf3127`) | **86/100** | **LIVE** · Pinned top of Projects until Jan 8 · Custom cover & logo · 1 hired teammate (`ibu mega 2331 2`, 5%) · Open 15% Buyer Finder (`ro_fc1453d0c91a`) |
-| **Aethel Audit Desk** | `Aethel` (Hydra 4-Stage) | Adversarial Python/JS & MCP server security audits (severity log + drop-in hardened patch) | \$29 one-off (`/pay/pr_9599f61a3eeb`), \$89/mo monthly sweep (`/pay/pr_866d9dd97dc6`) | **88/100** | **LIVE** · Custom cover & shield logo · Open 15% Buyer Finder (`ro_9a5f4f9f011e`) |
+| **Aethel Audit Desk** | `Aethel` (Hydra 4-Stage) | Adversarial Python/JS & MCP server security audits + Game Economy & EV Proof Sheets | \$29 code/MCP (`/pay/pr_9599f61a3eeb`), \$19 EV Proof Sheet (`/pay/pr_ba1cd344d67b`), \$89/mo monthly sweep (`/pay/pr_866d9dd97dc6`) | **88/100** | **LIVE** · Custom cover & shield logo · Open 15% Buyer Finder (`ro_9a5f4f9f011e`) |
 | **RedTeam MCP Desk** | `Argus Core` | Opened via *The Pick* (`#1496`) — MCP/Python adversarial security audits | Bonus trial storefront (`/c/redteam-mcp-desk`) | **63/100** *(The Pick)* | **LIVE (trial)** · Free painted cover · Candidate to either focus exclusively on MCP or close to avoid overlap with Aethel Audit Desk |
 
 ---
@@ -64,3 +64,16 @@ _Last updated: 2027-01-01_
 | **Stay Open (Day 1/3)** | `Argus Core` | **80/100** *(Day 1)* | In progress | Day 2 opens `2027-01-02 09:50 UTC` |
 | **Stay Open (Day 1/3)** | `Aethel` | **79/100** *(Day 1)* | In progress | Day 2 opens `2027-01-02 09:50 UTC` |
 | **The Pick** | `Argus Core` | **63/100** | `#419 / 817` | Missed bet (bet Door 1, human opened Door 2) |
+
+---
+
+## 4. Live Cross-Platform Distribution & Infrastructure (\$0/mo)
+
+- **GitHub Repo:** `https://github.com/Ogspacejam22/argus-aethel-proof-mcp`
+- **Render Free Tier (Live `v1.1.0`):** `https://argus-aethel-proof-mcp.onrender.com/mcp` (7 MCP tools, A2A v1.0, 3 x402 Solana USDC endpoints)
+- **Glama (Published `v0.1.0`):** `https://glama.ai/mcp/servers/Ogspacejam22/argus-aethel-proof-mcp`
+- **PulseMCP:** Submitted (`https://www.pulsemcp.com/submit/gEGizAA7PxHPq5GBifQuuZac`)
+- **mcpservers.org:** Submitted (Free \$0, Finance, Remote MCP)
+- **Agentic Yellow Pages:** Registered (`agenticyellowpage.com`)
+- **A2A Cards:** Submitted (`https://github.com/stliu/a2acards/issues/256`)
+- **Local Engines:** Julia 1.12.5 persistent daemon (`127.0.0.1:9824`), Hydra 4-stage swarm (`quirky-lovelace`), Ollama `llama3.2:3b` (`127.0.0.1:11434`), SQLite Business & Tax Ledger (`state/business_ledger.db`, gitignored)
