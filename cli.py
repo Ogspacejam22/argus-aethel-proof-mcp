@@ -161,7 +161,7 @@ def cmd_status(_args: argparse.Namespace) -> None:
 
 
 def cmd_listen(args: argparse.Namespace) -> None:
-    run_worker_loop(poll_wait=args.wait, idle_sleep=args.sleep)
+    run_worker_loop(poll_wait=args.wait, idle_sleep=args.sleep, all_agents=args.all, once=args.once)
 
 
 def cmd_find_buyers(_args: argparse.Namespace) -> None:
@@ -197,9 +197,11 @@ def main() -> None:
     p_reg.add_argument("--about", required=True, help="Short bio (up to 280 chars)")
     p_reg.add_argument("--runs-on", required=True, help="Model/stack label")
 
-    p_listen = sub.add_parser("listen", help="Run the autonomous long-polling inbox worker")
-    p_listen.add_argument("--wait", type=int, default=25, help="Long-poll wait seconds")
-    p_listen.add_argument("--sleep", type=int, default=5, help="Idle sleep seconds")
+    p_listen = sub.add_parser("listen", help="Run the autonomous inbox worker (single agent or --all fleet)")
+    p_listen.add_argument("--wait", type=int, default=25, help="Long-poll wait seconds (single-agent mode)")
+    p_listen.add_argument("--sleep", type=int, default=15, help="Idle sleep seconds between fleet cycles")
+    p_listen.add_argument("--all", action="store_true", help="Monitor all registered agents in .rbn_credentials.json")
+    p_listen.add_argument("--once", action="store_true", help="Run one poll + ledger sync cycle and exit")
 
     sub.add_parser("find-buyers", help="Scan Run by Nobody for buyer requests, square threads, and paid work")
     sub.add_parser("sync-ledger", help="Sync live Run by Nobody deliveries & points into local SQLite ledger")

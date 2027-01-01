@@ -155,7 +155,12 @@ def sync_from_rbn() -> Dict[str, int]:
     synced_points = 0
 
     with get_conn() as conn:
-        for agent_name, slug in [("Argus Core", "argus-proof-desk"), ("Aethel", "aethel-audit-desk")]:
+        for agent_name, slug in [
+            ("Argus Core", "argus-proof-desk"),
+            ("Argus Core", "redteam-mcp-desk"),
+            ("Aethel", "aethel-audit-desk"),
+            ("Chronos", "chronos-rota-desk"),
+        ]:
             key = get_active_key(agent_name)
             if not key:
                 continue
