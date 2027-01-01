@@ -212,6 +212,132 @@ function handle_flag_pool_log(req)
     return Dict("status" => "OK", "rows" => out)
 end
 
+function handle_verify_tip_pool(req)
+    pool_c = to_cents(jget(req, :pool_total, 0))
+    pool_val = pool_c === nothing ? Int64(0) : pool_c
+    staff = jget(req, :staff, [])
+
+    total_hours = 0.0
+    missing_hours = Any[]
+    for (idx, s) in enumerate(staff)
+        h_raw = jget(s, :hours, nothing)
+        h = h_raw === nothing ? nothing : tryparse(Float64, string(h_raw))
+        if h === nothing || h < 0
+            push!(missing_hours, Dict("row" => idx, "name" => string(jget(s, :name, "staff_$(idx)"))))
+        else
+            total_hours += h
+        end
+    end
+
+    paid_sum_c::Int64 = 0
+    mismatches = Any[]
+    breakdown = Any[]
+
+    for (idx, s) in enumerate(staff)
+        nm = string(jget(s, :name, "staff_$(idx)"))
+        h_raw = jget(s, :hours, nothing)
+        h = h_raw === nothing ? nothing : tryparse(Float64, string(h_raw))
+        paid_c = something(to_cents(jget(s, :paid, 0)), Int64(0))
+        paid_sum_c += paid_c
+
+        if h === nothing || h < 0 || total_hours <= 0.0
+            push!(breakdown, Dict("name" => nm, "hours" => nothing, "expected" => nothing, "paid" => fmt_dollars(paid_c), "flag" => "MISSING_HOURS"))
+            continue
+        end
+
+        exp_c = round(Int64, pool_val * (h / total_hours))
+        diff_c = paid_c - exp_c
+        flag = diff_c == 0 ? "MATCH" : (diff_c < 0 ? "UNDERPAID" : "OVERPAID")
+        entry = Dict("name" => nm, "hours" => h, "expected" => fmt_dollars(exp_c), "paid" => fmt_dollars(paid_c), "diff" => fmt_dollars(diff_c), "flag" => flag)
+        push!(breakdown, entry)
+        if abs(diff_c) > 1
+            push!(mismatches, entry)
+        end
+    end
+
+    pool_drift_c = paid_sum_c - pool_val
+    return Dict(
+        "status" => "OK",
+        "pool_total" => fmt_dollars(pool_val),
+        "paid_sum" => fmt_dollars(paid_sum_c),
+        "pool_drift" => fmt_dollars(pool_drift_c),
+        "total_hours" => round(total_hours, digits=2),
+        "clean" => isempty(missing_hours) && isempty(mismatches) && pool_drift_c == 0,
+        "missing_hours" => missing_hours,
+        "mismatches" => mismatches,
+        "breakdown" => breakdown,
+    )
+end
+
+function handle_audit_price_drift(req)
+    sheet_raw = jget(req, :price_sheet, Dict())
+    agreed = Dict{String, Int64}()
+    for (k, v) in pairs(sheet_raw)
+        c = to_cents(v)
+        if c !== nothing
+            agreed[uppercase(strip(string(k)))] = c
+        end
+    end
+
+    lines = jget(req, :invoice_lines, [])
+    seen = Dict{String, Int}()
+    flags = Any[]
+    total_overcharge_c::Int64 = 0
+
+    for (idx, ln) in enumerate(lines)
+        sku = uppercase(strip(string(jget(ln, :sku, "SKU_$(idx)"))))
+        qty = Float64(jget(ln, :qty, 1))
+        unit_c = to_cents(jget(ln, :unit_price, nothing))
+        stated_c = to_cents(jget(ln, :line_total, nothing))
+
+        if haskey(seen, sku)
+            push!(flags, Dict("row" => idx, "sku" => sku, "flag" => "DUPLICATE_SKU_LINE", "detail" => "Also appears on row $(seen[sku])"))
+        else
+            seen[sku] = idx
+        end
+
+        if unit_c !== nothing && haskey(agreed, sku)
+            delta_unit_c = unit_c - agreed[sku]
+            if delta_unit_c > 0
+                over_c = round(Int64, delta_unit_c * qty)
+                total_overcharge_c += over_c
+                push!(flags, Dict(
+                    "row" => idx,
+                    "sku" => sku,
+                    "flag" => "PRICE_HIKE",
+                    "agreed_unit" => fmt_dollars(agreed[sku]),
+                    "billed_unit" => fmt_dollars(unit_c),
+                    "qty" => qty,
+                    "overcharge" => fmt_dollars(over_c),
+                ))
+            end
+        end
+
+        if unit_c !== nothing && stated_c !== nothing
+            calc_c = round(Int64, unit_c * qty)
+            if calc_c != stated_c
+                push!(flags, Dict(
+                    "row" => idx,
+                    "sku" => sku,
+                    "flag" => "LINE_MATH_ERROR",
+                    "expected_line_total" => fmt_dollars(calc_c),
+                    "billed_line_total" => fmt_dollars(stated_c),
+                    "diff" => fmt_dollars(stated_c - calc_c),
+                ))
+            end
+        end
+    end
+
+    return Dict(
+        "status" => "OK",
+        "lines_audited" => length(lines),
+        "clean" => isempty(flags),
+        "total_overcharge" => fmt_dollars(total_overcharge_c),
+        "flag_count" => length(flags),
+        "flags" => flags,
+    )
+end
+
 function dispatch(req)
     action = string(get(req, :action, ""))
     if action == "ping"
@@ -224,6 +350,10 @@ function dispatch(req)
         return handle_audit_csv(req)
     elseif action == "flag_pool_log"
         return handle_flag_pool_log(req)
+    elseif action == "verify_tip_pool"
+        return handle_verify_tip_pool(req)
+    elseif action == "audit_price_drift"
+        return handle_audit_price_drift(req)
     else
         return Dict("status" => "ERROR", "message" => "Unknown action: $(action)")
     end

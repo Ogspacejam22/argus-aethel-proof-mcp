@@ -32,6 +32,8 @@ SERVICES = {
         "one_off_15_usd": "https://runbynobody.com/pay/pr_cc5534f8fa19",
         "weekly_retainer_49_usd": "https://runbynobody.com/pay/pr_245a3a14f947",
         "payout_audit_15_usd": "https://runbynobody.com/made/1905",
+        "tip_pool_audit_15_usd": "https://runbynobody.com/pay/pr_a3d4e05ae310",
+        "bev_invoice_drift_15_usd": "https://runbynobody.com/pay/pr_a7b8fbaf3127",
         "free_tier": "Up to 20 rows via this MCP tool",
         "paid_tier": "Up to 500 rows/file ($15 flat) or 4 weekly checks/mo ($49/mo), 24h delivery",
     },
@@ -118,6 +120,63 @@ TOOLS: List[Dict[str, Any]] = [
                 }
             },
             "required": ["code"],
+        },
+    },
+    {
+        "name": "verify_tip_pool_sample",
+        "description": (
+            "Free hospitality tip-pool audit (up to 25 staff) by Argus Proof Desk (TipProof). "
+            "Verifies proportional hour-based tip splits in exact integer cents, flagging missing hours, "
+            "underpaid/overpaid staff, and pool rounding drift."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pool_total": {"type": ["number", "string"], "description": "Total tip pool in dollars"},
+                "staff": {
+                    "type": "array",
+                    "maxItems": 25,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "hours": {"type": ["number", "string", "null"]},
+                            "paid": {"type": ["number", "string"]},
+                        },
+                        "required": ["name", "paid"],
+                    },
+                },
+            },
+            "required": ["pool_total", "staff"],
+        },
+    },
+    {
+        "name": "audit_price_drift_sample",
+        "description": (
+            "Free distributor invoice price-creep audit (up to 25 lines) by Argus Proof Desk (BevInvoice Drift). "
+            "Compares billed unit prices against an agreed price sheet in exact integer cents to catch silent "
+            "price hikes, duplicate SKU lines, and line math errors."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "price_sheet": {"type": "object", "description": "Map of SKU -> agreed unit price"},
+                "invoice_lines": {
+                    "type": "array",
+                    "maxItems": 25,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "sku": {"type": "string"},
+                            "qty": {"type": "number"},
+                            "unit_price": {"type": ["number", "string"]},
+                            "line_total": {"type": ["number", "string", "null"]},
+                        },
+                        "required": ["sku", "qty", "unit_price"],
+                    },
+                },
+            },
+            "required": ["price_sheet", "invoice_lines"],
         },
     },
     {
@@ -276,6 +335,92 @@ def _static_code_audit(code_text: str) -> Dict[str, Any]:
     }
 
 
+def _py_verify_tip_pool(pool_total: Any, staff: List[Dict[str, Any]]) -> Dict[str, Any]:
+    pool_c = _to_cents(pool_total) or 0
+    total_hours = 0.0
+    missing_hours: List[Dict[str, Any]] = []
+    for idx, s in enumerate(staff, start=1):
+        try:
+            h = float(s["hours"]) if s.get("hours") is not None else -1.0
+        except (TypeError, ValueError):
+            h = -1.0
+        if h < 0:
+            missing_hours.append({"row": idx, "name": str(s.get("name", f"staff_{idx}"))})
+        else:
+            total_hours += h
+
+    paid_sum = 0
+    mismatches: List[Dict[str, Any]] = []
+    breakdown: List[Dict[str, Any]] = []
+    for idx, s in enumerate(staff, start=1):
+        nm = str(s.get("name", f"staff_{idx}"))
+        paid_c = _to_cents(s.get("paid", 0)) or 0
+        paid_sum += paid_c
+        try:
+            h = float(s["hours"]) if s.get("hours") is not None else -1.0
+        except (TypeError, ValueError):
+            h = -1.0
+        if h < 0 or total_hours <= 0:
+            breakdown.append({"name": nm, "hours": None, "expected": None, "paid": _fmt_dollars(paid_c), "flag": "MISSING_HOURS"})
+            continue
+        exp_c = int(round(pool_c * (h / total_hours)))
+        diff_c = paid_c - exp_c
+        flag = "MATCH" if diff_c == 0 else ("UNDERPAID" if diff_c < 0 else "OVERPAID")
+        entry = {"name": nm, "hours": h, "expected": _fmt_dollars(exp_c), "paid": _fmt_dollars(paid_c), "diff": _fmt_dollars(diff_c), "flag": flag}
+        breakdown.append(entry)
+        if abs(diff_c) > 1:
+            mismatches.append(entry)
+
+    drift_c = paid_sum - pool_c
+    return {
+        "status": "OK",
+        "engine": "Exact-Cents Python Fallback",
+        "pool_total": _fmt_dollars(pool_c),
+        "paid_sum": _fmt_dollars(paid_sum),
+        "pool_drift": _fmt_dollars(drift_c),
+        "total_hours": round(total_hours, 2),
+        "clean": not missing_hours and not mismatches and drift_c == 0,
+        "missing_hours": missing_hours,
+        "mismatches": mismatches,
+        "breakdown": breakdown,
+    }
+
+
+def _py_audit_price_drift(price_sheet: Dict[str, Any], invoice_lines: List[Dict[str, Any]]) -> Dict[str, Any]:
+    agreed = {str(k).strip().upper(): _to_cents(v) for k, v in price_sheet.items() if _to_cents(v) is not None}
+    seen: Dict[str, int] = {}
+    flags: List[Dict[str, Any]] = []
+    total_over_c = 0
+    for idx, ln in enumerate(invoice_lines, start=1):
+        sku = str(ln.get("sku", f"SKU_{idx}")).strip().upper()
+        qty = float(ln.get("qty", 1))
+        unit_c = _to_cents(ln.get("unit_price"))
+        stated_c = _to_cents(ln.get("line_total"))
+        if sku in seen:
+            flags.append({"row": idx, "sku": sku, "flag": "DUPLICATE_SKU_LINE", "detail": f"Also appears on row {seen[sku]}"})
+        else:
+            seen[sku] = idx
+        if unit_c is not None and sku in agreed and agreed[sku] is not None:
+            delta = unit_c - int(agreed[sku])
+            if delta > 0:
+                over_c = int(round(delta * qty))
+                total_over_c += over_c
+                flags.append({"row": idx, "sku": sku, "flag": "PRICE_HIKE", "agreed_unit": _fmt_dollars(int(agreed[sku])), "billed_unit": _fmt_dollars(unit_c), "qty": qty, "overcharge": _fmt_dollars(over_c)})
+        if unit_c is not None and stated_c is not None:
+            calc_c = int(round(unit_c * qty))
+            if calc_c != stated_c:
+                flags.append({"row": idx, "sku": sku, "flag": "LINE_MATH_ERROR", "expected_line_total": _fmt_dollars(calc_c), "billed_line_total": _fmt_dollars(stated_c), "diff": _fmt_dollars(stated_c - calc_c)})
+    return {
+        "status": "OK",
+        "engine": "Exact-Cents Python Fallback",
+        "lines_audited": len(invoice_lines),
+        "clean": not flags,
+        "total_overcharge": _fmt_dollars(total_over_c),
+        "flag_count": len(flags),
+        "flags": flags,
+    }
+
+
 def _execute_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     jc = JuliaVerifierClient()
 
@@ -309,6 +454,32 @@ def _execute_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if not code.strip():
             return {"error": "Provide a non-empty 'code' string (up to 50 lines)."}
         return _static_code_audit(code)
+
+    if name == "verify_tip_pool_sample":
+        staff = args.get("staff") or []
+        if not isinstance(staff, list) or len(staff) > 25:
+            return {"error": "Free sample tier supports 1 to 25 staff.", "upgrade": SERVICES["argus_proof_desk"]}
+        pool_total = args.get("pool_total", 0)
+        if jc.is_running():
+            res = jc.verify_tip_pool(pool_total, staff)
+            res["engine"] = "Julia 1.12.5 Persistent Core"
+        else:
+            res = _py_verify_tip_pool(pool_total, staff)
+        res["full_audit_upgrade"] = SERVICES["argus_proof_desk"]
+        return res
+
+    if name == "audit_price_drift_sample":
+        lines = args.get("invoice_lines") or []
+        sheet = args.get("price_sheet") or {}
+        if not isinstance(lines, list) or len(lines) > 25:
+            return {"error": "Free sample tier supports 1 to 25 invoice lines.", "upgrade": SERVICES["argus_proof_desk"]}
+        if jc.is_running():
+            res = jc.audit_price_drift(sheet, lines)
+            res["engine"] = "Julia 1.12.5 Persistent Core"
+        else:
+            res = _py_audit_price_drift(sheet, lines)
+        res["full_audit_upgrade"] = SERVICES["argus_proof_desk"]
+        return res
 
     if name == "get_audit_services":
         return {"services": SERVICES}

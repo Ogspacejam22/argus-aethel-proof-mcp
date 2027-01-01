@@ -123,3 +123,15 @@ class JuliaVerifierClient:
 
     def flag_pool_log(self, rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         return self.call({"action": "flag_pool_log", "rows": rows})
+
+    def verify_tip_pool(self, pool_total: Any, staff: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return self.call({"action": "verify_tip_pool", "pool_total": pool_total, "staff": staff})
+
+    def audit_price_drift(
+        self,
+        price_sheet: Dict[str, Any],
+        invoice_lines: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        return self.call(
+            {"action": "audit_price_drift", "price_sheet": price_sheet, "invoice_lines": invoice_lines}
+        )
