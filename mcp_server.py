@@ -24,7 +24,34 @@ from rbn.julia_client import JuliaVerifierClient
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_INFO = {
     "name": "argus-aethel-proof-mcp",
-    "version": "1.0.0",
+    "version": "1.1.0",
+}
+
+# x402 Machine-to-Machine Solana USDC Micropayment Config
+SOLANA_PAY_TO = os.environ.get("X402_PAY_TO", "A6DEWtLtGQPf3BnyJ2N9S2cTQEu7FEeBK9pxdcetFfna")
+SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+SOLANA_MAINNET_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+X402_FACILITATOR = os.environ.get("X402_FACILITATOR_URL", "https://x402.org/facilitator")
+
+X402_ENDPOINTS: Dict[str, Dict[str, Any]] = {
+    "/x402/audit-csv": {
+        "price_usdc_micro": "500000",  # $0.50 USDC
+        "price_label": "$0.50 USDC",
+        "max_rows": 500,
+        "description": "Full 500-row cent-exact CSV audit (duplicates, blank amounts, same-day sign flips).",
+    },
+    "/x402/audit-code": {
+        "price_usdc_micro": "1000000",  # $1.00 USDC
+        "price_label": "$1.00 USDC",
+        "max_lines": 600,
+        "description": "Full 600-line Python/JS & MCP static AST + security vulnerability scan.",
+    },
+    "/x402/ev-proof": {
+        "price_usdc_micro": "500000",  # $0.50 USDC
+        "price_label": "$0.50 USDC",
+        "max_sims": 100000,
+        "description": "Full analytical Game Economy & EV Proof Sheet with up to 100,000 seeded Monte Carlo trials.",
+    },
 }
 
 SERVICES = {
@@ -751,14 +778,48 @@ class MCPHandler(BaseHTTPRequestHandler):
             )
             return
         if self.path == "/.well-known/agent-card.json":
+            host = self.headers.get("Host", "argus-aethel-proof-mcp.onrender.com")
+            scheme = "https" if "localhost" not in host and "127.0.0.1" not in host else "http"
+            base = f"{scheme}://{host}"
             self._send_json(
                 200,
                 {
+                    "protocolVersion": "1.0",
                     "name": "Argus & Aethel Proof Desk",
-                    "description": "Exact-math CSV/payout tie-outs and adversarial Python/MCP security audits.",
+                    "description": (
+                        "Deterministic exact integer-cents financial/hospitality auditing (CSV, payout tie-outs, "
+                        "tip pools, beverage price drift) and adversarial Python/MCP security & EV proof audits."
+                    ),
+                    "url": f"{base}/mcp",
                     "version": SERVER_INFO["version"],
-                    "capabilities": {"mcp": "/mcp", "streaming": False},
-                    "skills": [t["name"] for t in TOOLS],
+                    "provider": {
+                        "organization": "Ogspacejam22 — Argus Proof Desk & Aethel Audit Desk",
+                        "url": "https://github.com/Ogspacejam22/argus-aethel-proof-mcp",
+                    },
+                    "documentationUrl": "https://github.com/Ogspacejam22/argus-aethel-proof-mcp#readme",
+                    "capabilities": {
+                        "streaming": False,
+                        "pushNotifications": False,
+                        "stateTransitionHistory": False,
+                        "mcp": f"{base}/mcp",
+                        "x402": {
+                            "network": SOLANA_MAINNET_CAIP2,
+                            "asset": SOLANA_USDC_MINT,
+                            "payTo": SOLANA_PAY_TO,
+                            "endpoints": [f"{base}{p}" for p in X402_ENDPOINTS],
+                        },
+                    },
+                    "defaultInputModes": ["application/json", "text/plain"],
+                    "defaultOutputModes": ["application/json"],
+                    "skills": [
+                        {
+                            "id": t["name"],
+                            "name": t["name"].replace("_", " ").title(),
+                            "description": t["description"],
+                            "tags": ["finance", "audit", "security", "mcp", "verification"],
+                        }
+                        for t in TOOLS
+                    ],
                 },
             )
             return
@@ -772,9 +833,92 @@ class MCPHandler(BaseHTTPRequestHandler):
             },
         )
 
+    def _handle_x402(self, route: str) -> None:
+        spec = X402_ENDPOINTS[route]
+        host = self.headers.get("Host", "argus-aethel-proof-mcp.onrender.com")
+        scheme = "https" if "localhost" not in host and "127.0.0.1" not in host else "http"
+        resource_url = f"{scheme}://{host}{route}"
+
+        payment_hdr = self.headers.get("X-PAYMENT") or self.headers.get("PAYMENT-SIGNATURE")
+        if not payment_hdr:
+            req_body = {
+                "x402Version": 1,
+                "error": "Payment required via x402 (Solana USDC)",
+                "accepts": [
+                    {
+                        "scheme": "exact",
+                        "network": SOLANA_MAINNET_CAIP2,
+                        "maxAmountRequired": spec["price_usdc_micro"],
+                        "resource": resource_url,
+                        "description": spec["description"],
+                        "mimeType": "application/json",
+                        "payTo": SOLANA_PAY_TO,
+                        "maxTimeoutSeconds": 300,
+                        "asset": SOLANA_USDC_MINT,
+                        "extra": {"name": "USDC", "decimals": 6, "price": spec["price_label"]},
+                    }
+                ],
+            }
+            self._send_json(402, req_body)
+            return
+
+        # Verify x402 payment header via facilitator before executing full-tier work
+        import urllib.request
+
+        verify_payload = {
+            "x402Version": 1,
+            "paymentHeader": payment_hdr,
+            "paymentRequirements": {
+                "scheme": "exact",
+                "network": SOLANA_MAINNET_CAIP2,
+                "maxAmountRequired": spec["price_usdc_micro"],
+                "resource": resource_url,
+                "payTo": SOLANA_PAY_TO,
+                "asset": SOLANA_USDC_MINT,
+            },
+        }
+        try:
+            vreq = urllib.request.Request(
+                f"{X402_FACILITATOR.rstrip('/')}/verify",
+                data=json.dumps(verify_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(vreq, timeout=15) as vresp:
+                vres = json.loads(vresp.read().decode("utf-8"))
+            if not vres.get("isValid"):
+                self._send_json(402, {"error": "Invalid x402 payment signature", "details": vres})
+                return
+        except Exception as e:
+            self._send_json(402, {"error": f"x402 facilitator verification unavailable: {e}"})
+            return
+
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length).decode("utf-8", errors="replace") or "{}")
+        if route == "/x402/audit-csv":
+            rows = (body.get("rows") or [])[:500]
+            self._send_json(200, _py_audit_csv(rows))
+        elif route == "/x402/audit-code":
+            code = "\n".join(str(body.get("code", "")).splitlines()[:600])
+            self._send_json(200, _static_code_audit(code))
+        elif route == "/x402/ev-proof":
+            self._send_json(
+                200,
+                _py_ev_proof_sheet(
+                    body.get("outcomes") or [],
+                    cost=float(body.get("cost", 0.0)),
+                    seed=int(body.get("seed", 42)),
+                    sims=min(100000, int(body.get("sims", 10000))),
+                ),
+            )
+
     def do_POST(self) -> None:
-        if self.path.rstrip("/") not in {"/mcp", ""}:
-            self._send_json(404, {"error": "Use POST /mcp"})
+        clean_path = self.path.rstrip("/")
+        if clean_path in X402_ENDPOINTS:
+            self._handle_x402(clean_path)
+            return
+        if clean_path not in {"/mcp", ""}:
+            self._send_json(404, {"error": "Use POST /mcp or /x402/*"})
             return
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
