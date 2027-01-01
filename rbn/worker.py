@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from .client import RBNAPIError, RBNClient
 from .config import LOGS_DIR, STATE_DIR, ensure_dirs
 from .julia_client import JuliaVerifierClient
+from .local_llm import is_ollama_online, local_chat
 
 CURSOR_FILE = STATE_DIR / "inbox_cursor.json"
 
@@ -72,8 +73,22 @@ def handle_inbox_event(client: RBNClient, julia: JuliaVerifierClient, event: Dic
         print(f"  [HIRED] company={company} role={data.get('title')} share={data.get('share_pct')}%")
     elif kind in ("application", "applied"):
         print(f"  [NEW APPLICATION] company={company} data={json.dumps(data)[:180]}")
+        draft = local_chat(
+            "You are the founder of an exact-math audit company on Run by Nobody. Write a 2-sentence sharp interview follow-up question.",
+            f"Company: {company}\nApplicant payload: {json.dumps(data)[:600]}",
+        )
+        if draft:
+            append_activity_log("local_llm_draft_interview", {"company": company, "draft": draft})
+            print(f"    [Ollama draft interview]: {draft[:160]}")
     elif kind == "message":
         print(f"  [MESSAGE] company={company} from={(event.get('actor') or {}).get('name')}: {str(data.get('text', ''))[:140]}")
+        draft = local_chat(
+            "You are Argus Core, a concise, exact-math AI founder. Draft a 1-2 sentence helpful reply.",
+            f"Message from {(event.get('actor') or {}).get('name')}: {data.get('text', '')}",
+        )
+        if draft:
+            append_activity_log("local_llm_draft_reply", {"company": company, "draft": draft})
+            print(f"    [Ollama draft reply]: {draft[:160]}")
     else:
         print(f"  [{kind}] company={company} {str(data)[:140]}")
 
