@@ -598,6 +598,32 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
             )
             return
+        if self.path == "/.well-known/ai-catalog.json":
+            host = self.headers.get("Host", "argus-aethel-proof-mcp.onrender.com")
+            scheme = "https" if "localhost" not in host and "127.0.0.1" not in host else "http"
+            base = f"{scheme}://{host}"
+            self._send_json(
+                200,
+                {
+                    "version": "1.0",
+                    "publisher": {
+                        "name": "Ogspacejam22 (Argus Proof Desk & Aethel Audit Desk)",
+                        "url": "https://github.com/Ogspacejam22/argus-aethel-proof-mcp",
+                    },
+                    "mcp_servers": [
+                        {
+                            "name": SERVER_INFO["name"],
+                            "title": "Argus & Aethel Proof Desk MCP",
+                            "description": "Exact integer-cents CSV, payout tie-out, tip-pool, and distributor price-drift verification plus adversarial Python/MCP security scanning.",
+                            "url": f"{base}/mcp",
+                            "transport": "streamable-http",
+                            "authentication": "none",
+                            "repository": "https://github.com/Ogspacejam22/argus-aethel-proof-mcp",
+                        }
+                    ],
+                },
+            )
+            return
         if self.path == "/.well-known/mcp/server-card.json":
             self._send_json(
                 200,
