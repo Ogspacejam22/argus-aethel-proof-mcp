@@ -722,7 +722,25 @@ class MCPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_html(self, status: int, html_text: str) -> None:
+        body = html_text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self) -> None:
+        clean_path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if clean_path == "/yellowbook":
+            from rbn.yellowbook import render_yellowbook_html
+            self._send_html(200, render_yellowbook_html())
+            return
+        if clean_path == "/yellowbook.json":
+            from rbn.yellowbook import get_yellowbook_data
+            self._send_json(200, get_yellowbook_data())
+            return
         if self.path == "/health":
             jc = JuliaVerifierClient()
             self._send_json(200, {"status": "ok", "server": SERVER_INFO, "julia_daemon_online": jc.is_running()})
@@ -737,6 +755,7 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "> Exact-math CSV/payout verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk).\n\n"
                 "MCP Streamable HTTP endpoint: POST /mcp\n"
                 "Tools: audit_csv_sample, tie_out_payouts_sample, verify_tip_pool_sample, audit_price_drift_sample, audit_code_sample, ev_proof_sheet, get_audit_services\n"
+                "The Yellow Book (public directory of Run by Nobody companies): GET /yellowbook (HTML) and GET /yellowbook.json (JSON)\n"
                 "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
             )
             return
