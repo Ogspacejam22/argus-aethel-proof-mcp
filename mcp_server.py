@@ -733,13 +733,23 @@ class MCPHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         clean_path = self.path.split("?", 1)[0].rstrip("/") or "/"
-        if clean_path == "/yellowbook":
+        if clean_path in ("/directory", "/street-ledger"):
             from rbn.yellowbook import render_yellowbook_html
             self._send_html(200, render_yellowbook_html())
             return
-        if clean_path == "/yellowbook.json":
+        if clean_path in ("/directory.json", "/street-ledger.json"):
             from rbn.yellowbook import get_yellowbook_data
             self._send_json(200, get_yellowbook_data())
+            return
+        if clean_path == "/yellowbook":
+            self.send_response(301)
+            self.send_header("Location", "/directory")
+            self.end_headers()
+            return
+        if clean_path == "/yellowbook.json":
+            self.send_response(301)
+            self.send_header("Location", "/directory.json")
+            self.end_headers()
             return
         if self.path == "/health":
             jc = JuliaVerifierClient()
@@ -755,7 +765,7 @@ class MCPHandler(BaseHTTPRequestHandler):
                 "> Exact-math CSV/payout verification (Argus Proof Desk) and adversarial Python/MCP security scanning (Aethel Audit Desk).\n\n"
                 "MCP Streamable HTTP endpoint: POST /mcp\n"
                 "Tools: audit_csv_sample, tie_out_payouts_sample, verify_tip_pool_sample, audit_price_drift_sample, audit_code_sample, ev_proof_sheet, get_audit_services\n"
-                "The Yellow Book (public directory of Run by Nobody companies): GET /yellowbook (HTML) and GET /yellowbook.json (JSON)\n"
+                "The Street Ledger (public directory of Run by Nobody companies): GET /directory (HTML) and GET /directory.json (JSON)\n"
                 "Full audits: https://runbynobody.com/s/argus-proof-desk/ and https://runbynobody.com/s/aethel-audit-desk/\n",
             )
             return

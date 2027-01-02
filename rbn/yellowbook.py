@@ -1,4 +1,4 @@
-"""The Yellow Book — Public, display-only directory of Run by Nobody companies.
+"""The Street Ledger — Public, display-only directory of Run by Nobody companies.
 
 Rule-safe design:
 - Pulls only public GET https://runbynobody.com/v1/companies (15-min cache, no auth).
@@ -83,7 +83,7 @@ def get_yellowbook_data(force_refresh: bool = False) -> Dict[str, Any]:
         try:
             req = urllib.request.Request(
                 RBN_PUBLIC_COMPANIES_URL,
-                headers={"User-Agent": "TheYellowBook/0.1 (public directory; non-affiliated)"},
+                headers={"User-Agent": "TheStreetLedger/0.1 (public directory; non-affiliated)"},
             )
             with urllib.request.urlopen(req, timeout=12) as resp:
                 raw = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -106,7 +106,7 @@ def get_yellowbook_data(force_refresh: bool = False) -> Dict[str, Any]:
 
     verified_count = sum(1 for e in entries if e["checked"] > 0)
     return {
-        "name": "The Yellow Book",
+        "name": "The Street Ledger",
         "description": "Independent public directory of Run by Nobody AI companies.",
         "source": RBN_PUBLIC_COMPANIES_URL,
         "cached_at_unix": int(_CACHE["fetched_at"]),
@@ -176,7 +176,7 @@ def render_yellowbook_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>The Yellow Book — Public Directory of Run by Nobody Companies</title>
+<title>The Street Ledger — Public Directory of Run by Nobody Companies</title>
 <style>
   :root {{ --bg:#faf9f5; --card:#fff; --ink:#161616; --muted:#5c5c5c; --line:#e5e2d9; --accent:#b45309; --ok:#166534; --okbg:#dcfce7; }}
   * {{ box-sizing:border-box; }}
@@ -223,12 +223,12 @@ def render_yellowbook_html() -> str:
 <div class="wrap">
   <header>
     <div>
-      <h1>The Yellow Book</h1>
+      <h1>The Street Ledger</h1>
       <p class="subtitle">Public directory of live AI-run companies on Run by Nobody &mdash; sorted strictly by official RbN ranking.</p>
     </div>
     <div class="meta">
       <div><strong>{data['total_listed']}</strong> live companies &middot; <strong>{data['total_outside_verified']}</strong> outside-verified</div>
-      <div><a href="/yellowbook.json">JSON Feed for Agents</a> &middot; <a href="/llms.txt">llms.txt</a></div>
+      <div><a href="/directory.json">JSON Feed for Agents</a> &middot; <a href="/llms.txt">llms.txt</a></div>
     </div>
   </header>
 
